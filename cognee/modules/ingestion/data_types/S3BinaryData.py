@@ -4,7 +4,9 @@ from contextlib import asynccontextmanager
 from cognee.infrastructure.files import get_file_metadata, FileMetadata
 from cognee.infrastructure.utils import run_sync
 from .IngestionData import IngestionData
-
+import logging 
+logger = logging.getLogger(__name__)
+import time 
 
 def create_s3_binary_data(s3_path: str, name: Optional[str] = None) -> "S3BinaryData":
     return S3BinaryData(s3_path, name=name)
@@ -34,10 +36,29 @@ class S3BinaryData(IngestionData):
             file_dir_path = os.path.dirname(self.s3_path)
             file_path = os.path.basename(self.s3_path)
 
-            file_storage = S3FileStorage(file_dir_path)
+            # Debug: Connection establishment
+            logger.debug("Establishing S3 connection for metadata: path=%s", self.s3_path) # changes I did  
 
-            async with file_storage.open(file_path, "rb") as file:
-                self.metadata = await get_file_metadata(file)
+            # file_storage = S3FileStorage(file_dir_path)
+
+            # async with file_storage.open(file_path, "rb") as file:
+            #     self.metadata = await get_file_metadata(file)
+            # changes I did
+            try:
+                start_time = time.perf_counter()
+                file_storage = S3FileStorage(file_dir_path)
+
+                async with file_storage.open(file_path, "rb") as file:
+                    self.metadata = await get_file_metadata(file)
+                
+                duration = time.perf_counter() - start_time
+                # Info: Successful operation
+                logger.info("Successfully fetched metadata for %s (took %.2fs)", file_path, duration)
+
+            except Exception as e:
+                # Error: Connection or permission failure
+                logger.error("Failed to fetch S3 metadata for %s: %s", self.s3_path, str(e))
+                raise
 
             if self.metadata.get("name") is None:
                 self.metadata["name"] = self.name or file_path
@@ -48,8 +69,25 @@ class S3BinaryData(IngestionData):
 
         file_dir_path = os.path.dirname(self.s3_path)
         file_path = os.path.basename(self.s3_path)
+        logger.debug("Opening S3 stream for file: %s", file_path)  # changes I did
+        # file_storage = S3FileStorage(file_dir_path)
 
-        file_storage = S3FileStorage(file_dir_path)
+        # async with file_storage.open(file_path, "rb") as file:
+        #     yield file
+        
+        # changes I did
+        try:
+            start_time = time.perf_counter()
+            file_storage = S3FileStorage(file_dir_path)
 
-        async with file_storage.open(file_path, "rb") as file:
-            yield file
+            async with file_storage.open(file_path, "rb") as file:
+                yield file
+                
+            duration = time.perf_counter() - start_time
+            # Warning: Log if the download/stream setup is unusually slow
+            if duration > 2.0: # Example threshold: 2 seconds
+                logger.warning("Slow S3 data access: %s took %.2fs", file_path, duration)
+                
+        except Exception as e:
+            logger.error("Error accessing S3 data at %s: %s", self.s3_path, str(e))
+            raise
